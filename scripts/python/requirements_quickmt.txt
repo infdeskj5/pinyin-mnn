@@ -1,0 +1,12 @@
+# Requirements for build_quickmt_model.py (quickmt zh-en eole checkpoint -> ONNX int8).
+# torch is the CPU build (install with --index-url https://download.pytorch.org/whl/cpu);
+# ctranslate2 is only used to verify the export against the official CT2 model.
+torch==2.15.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+ctranslate2==4.9.2
+onnx==1.23.2
+onnxruntime==1.32.0
+numpy==2.5.5
+protobuf==7.36.2
+huggingface_hub==2.6.0
