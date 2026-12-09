@@ -6,22 +6,23 @@ on:
       release_tag:
         description: "Release tag to create or update"
         required: true
-        default: "quickmt-zh-en-v2"
+        default: "quickmt-zh-en-v1"
 
       release_title:
         description: "Release title"
         required: true
-        default: "quickmt zh-en ONNX (int8 + fp32)"
+        default: "quickmt zh-en ONNX (int8)"
 
       revision:
         description: "Hugging Face revision of quickmt/quickmt-zh-en"
         required: false
         default: "c27cc8024e01a047733a1e34796e2ab19d74b237"
 
-      eval_sentences:
-        description: "WMT zh-en sentences to compare int8 vs fp32 on (0 = skip)"
+      quantize:
+        description: "Quantize to int8 (uncheck to package fp32)"
+        type: boolean
         required: false
-        default: "500"
+        default: true
 
       draft:
         description: "Create as draft release"
@@ -41,7 +42,7 @@ permissions:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -64,19 +65,17 @@ jobs:
       - name: Build quickmt model
         run: |
           set -euo pipefail
+          EXTRA=""
+          if [ "${{ inputs.quantize }}" != "true" ]; then EXTRA="--no-quantize"; fi
           python scripts/python/build_quickmt_model.py \
             --out-dir build/quickmt-zh-en \
-            --int8-zip build/quickmt-zh-en-int8.zip \
-            --fp32-zip build/quickmt-zh-en-fp32.zip \
-            --eval-sentences "${{ inputs.eval_sentences }}" \
-            --eval-report build/quickmt-eval.md \
-            --revision "${{ inputs.revision }}"
-          if [ -f build/quickmt-eval.md ]; then cat build/quickmt-eval.md >> "$GITHUB_STEP_SUMMARY"; else echo "(no evaluation)" > build/quickmt-eval.md; fi
+            --zip build/quickmt-zh-en.zip \
+            --revision "${{ inputs.revision }}" $EXTRA
 
       - name: Show build output
         run: |
-          ls -lhR build/quickmt-zh-en || true
-          sha256sum build/quickmt-zh-en-*.zip || true
+          ls -lh build/quickmt-zh-en || true
+          sha256sum build/quickmt-zh-en.zip || true
 
       - name: Upload release asset
         uses: softprops/action-gh-release@v2
@@ -85,10 +84,9 @@ jobs:
           name: ${{ inputs.release_title }}
           draft: ${{ inputs.draft }}
           prerelease: ${{ inputs.prerelease }}
-          body_path: build/quickmt-eval.md
+          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            build/quickmt-zh-en-int8.zip
-            build/quickmt-zh-en-fp32.zip
+            build/quickmt-zh-en.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

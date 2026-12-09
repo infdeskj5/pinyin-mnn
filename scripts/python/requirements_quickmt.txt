@@ -1,4 +1,4 @@
-# Requirements for build_quickmt_model.py (quickmt zh-en eole checkpoint -> ONNX int8 + fp32).
+# Requirements for build_quickmt_model.py (quickmt zh-en eole checkpoint -> ONNX int8).
 # torch is the CPU build (install with --index-url https://download.pytorch.org/whl/cpu);
 # ctranslate2 is only used to verify the export against the official CT2 model.
 torch==2.15.0
@@ -10,5 +10,3 @@ onnxruntime==1.32.0
 numpy==2.5.5
 protobuf==7.36.2
 huggingface_hub==2.6.0
-# sacrebleu fetches the WMT zh-en test set and scores the int8-vs-fp32 comparison.
-sacrebleu>=2.4

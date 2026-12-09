@@ -24,17 +24,14 @@ decoders/transformer.py, modules/embeddings.py), loads the checkpoint, and expor
          cross_k_{i}, cross_v_{i}
     out: logits float [1, V], present_k_{i}, present_v_{i} float [1, H, T+1, Dh]
 
-A dynamically quantised int8 copy is also made (MatMul/Gemm/Gather weights; LayerNorm/softmax
-stay fp32), and each variant is packaged in its own zip (--int8-zip, --fp32-zip).
+Both are then dynamically quantised to int8 (MatMul weights only; LayerNorm/softmax stay fp32).
 
 Before packaging, the ONNX models are checked against the official CTranslate2 build of the
 same model (greedy decoding): the fp32 export must reproduce CT2 exactly, and the int8 export's
-agreement is reported. With --eval-sentences N, both variants also translate the first N
-sentences of a WMT zh-en news test set (via sacrebleu) and BLEU/chrF against the human
-references, plus how often int8 and fp32 give the identical output, go to --eval-report.
+agreement is reported.
 
-Output (<out-dir>/<variant>/, zipped to --int8-zip / --fp32-zip):
-  encoder.onnx, decoder.onnx        int8 or fp32
+Output (<out-dir>, zipped to <zip>):
+  encoder.onnx, decoder.onnx        int8 (or fp32 with --no-quantize)
   src_spm.tsv                       piece \\t score \\t type \\t model_id   (source tokenizer)
   tgt_vocab.txt                     target pieces, one per line, in model id order
   model.json                        dims + special token ids for the app
@@ -47,9 +44,7 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
-import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,18 +292,13 @@ def greedy_onnx(enc, dec, src_ids, n_layers, heads, dh, bos, eos, max_len):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--int8-zip", help="write the int8 package here")
-    ap.add_argument("--fp32-zip", help="write the fp32 (unquantised) package here")
+    ap.add_argument("--zip", required=True)
     ap.add_argument("--revision", default=DEFAULT_REVISION)
-    ap.add_argument("--eval-sentences", type=int, default=0, help="compare int8 vs fp32 on this many WMT zh-en sentences")
-    ap.add_argument("--eval-report", help="markdown file for the int8-vs-fp32 comparison")
+    ap.add_argument("--no-quantize", action="store_true", help="package fp32 models instead of int8")
     ap.add_argument("--skip-verify", action="store_true", help="skip the CTranslate2 comparison")
     ap.add_argument("--max-len", type=int, default=512, help="positional table size (tokens)")
     ap.add_argument("--local-dir", help="use already-downloaded repo files from this directory (testing)")
     args = ap.parse_args()
-    if not args.int8_zip and not args.fp32_zip:
-        ap.error("give --int8-zip and/or --fp32-zip")
-    want_int8 = bool(args.int8_zip) or args.eval_sentences > 0
 
     out = Path(args.out_dir)
     if out.exists():
@@ -403,7 +393,7 @@ def main():
     # ---------------- int8 quantisation ----------------
     enc_q = work / "encoder_int8.onnx"
     dec_q = work / "decoder_int8.onnx"
-    if want_int8:
+    if not args.no_quantize:
         from onnxruntime.quantization import QuantType, quantize_dynamic
         for src, dst in ((enc_fp32, enc_q), (dec_fp32, dec_q)):
             quantize_dynamic(str(src), str(dst), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul", "Gemm", "Gather"], per_channel=True)
@@ -425,9 +415,7 @@ def main():
         sys.exit("source SentencePiece model is not unigram; the app's tokenizer only supports unigram")
 
     missing = 0
-    shared = work / "shared"
-    shared.mkdir(exist_ok=True)
-    with open(shared / "src_spm.tsv", "w", encoding="utf-8", newline="\n") as f:
+    with open(out / "src_spm.tsv", "w", encoding="utf-8", newline="\n") as f:
         for p in proto.pieces:
             mid = src_index.get(p.piece, -1)
             if mid < 0 and p.type == 1:
@@ -436,7 +424,7 @@ def main():
                 continue
             f.write(f"{p.piece}\t{p.score}\t{p.type}\t{mid}\n")
     print(f"src_spm.tsv: {len(proto.pieces)} pieces, {missing} normal pieces not in model vocab")
-    with open(shared / "tgt_vocab.txt", "w", encoding="utf-8", newline="\n") as f:
+    with open(out / "tgt_vocab.txt", "w", encoding="utf-8", newline="\n") as f:
         for t in tgt_vocab:
             f.write(t.replace("\n", " ") + "\n")
 
@@ -451,7 +439,9 @@ def main():
         "src_add_eos": False,  # CTranslate2 config: add_source_bos/eos = false
         "byte_fallback": bool(proto.trainer_spec.byte_fallback),
         **specials,
+        "quantization": "none" if args.no_quantize else "int8-dynamic-matmul",
     }
+    (out / "model.json").write_text(json.dumps(model_json, indent=2), encoding="utf-8")
 
     # ---------------- verification against CTranslate2 ----------------
     if not args.skip_verify:
@@ -464,7 +454,10 @@ def main():
         ct2 = ctranslate2.Translator(str(ct2_dir), device="cpu", compute_type="float32")
 
         def run_check(enc_path, dec_path, label):
-            enc, dec = ort_sessions(enc_path, dec_path)
+            so = ort.SessionOptions()
+            so.log_severity_level = 3
+            enc = ort.InferenceSession(str(enc_path), so)
+            dec = ort.InferenceSession(str(dec_path), so)
             exact, rows = 0, []
             for sent in VERIFY_SENTENCES:
                 pieces = sp_src.encode(sent, out_type=str)
@@ -484,109 +477,22 @@ def main():
         fp32_exact = run_check(enc_fp32, dec_fp32, "fp32")
         if fp32_exact < len(VERIFY_SENTENCES) - 1:
             sys.exit("fp32 ONNX export does not reproduce CTranslate2 -- refusing to package")
-        if want_int8:
+        if not args.no_quantize:
             run_check(enc_q, dec_q, "int8")
 
-    # ---------------- int8 vs fp32 on real text ----------------
-    if args.eval_sentences > 0:
-        report = evaluate(args.eval_sentences, enc_fp32, dec_fp32, enc_q, dec_q, sp_src, sp_tgt, src_index,
-                          tgt_vocab, specials, n_dec, heads, dh, args.max_len)
-        print("\n" + report)
-        if args.eval_report:
-            Path(args.eval_report).write_text(report, encoding="utf-8")
-
     # ---------------- package ----------------
-    variants = []
-    if args.int8_zip:
-        variants.append(("int8", enc_q, dec_q, args.int8_zip, "int8-dynamic-matmul"))
-    if args.fp32_zip:
-        variants.append(("fp32", enc_fp32, dec_fp32, args.fp32_zip, "none"))
-    for name, enc_path, dec_path, zip_path, quant in variants:
-        package(out / name, shared, enc_path, dec_path, Path(zip_path), {**model_json, "quantization": quant}, args.revision)
-
-
-def ort_sessions(enc_path, dec_path):
-    import onnxruntime as ort
-    so = ort.SessionOptions()
-    so.log_severity_level = 3
-    return ort.InferenceSession(str(enc_path), so), ort.InferenceSession(str(dec_path), so)
-
-
-def load_wmt_zh_en(n):
-    """First n source/reference pairs of the newest WMT zh-en news test set sacrebleu can fetch."""
-    for test_set in ("wmt20", "wmt19", "wmt18"):
-        try:
-            echo = lambda side: subprocess.run(
-                [sys.executable, "-m", "sacrebleu", "-t", test_set, "-l", "zh-en", "--echo", side],
-                check=True, capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
-            src, ref = echo("src"), echo("ref")
-            if src and len(src) == len(ref):
-                return test_set, src[:n], ref[:n]
-        except Exception as e:
-            print(f"could not fetch {test_set} zh-en: {e}")
-    return None, [], []
-
-
-def evaluate(n, enc_fp32, dec_fp32, enc_q, dec_q, sp_src, sp_tgt, src_index, tgt_vocab, specials,
-             n_dec, heads, dh, max_len):
-    import sacrebleu
-
-    test_set, src, ref = load_wmt_zh_en(n)
-    if not src:
-        return "## int8 vs fp32\n\nSkipped: no WMT zh-en test set could be downloaded.\n"
-    results = {}
-    for label, e, d in (("fp32", enc_fp32, dec_fp32), ("int8", enc_q, dec_q)):
-        enc, dec = ort_sessions(e, d)
-        hyps, t0 = [], time.time()
-        for sent in src:
-            # Same limits as the app (QuickMtTranslator.translateSentence).
-            ids = [src_index.get(p, specials["src_unk"]) for p in sp_src.encode(sent, out_type=str)][:250]
-            steps = min(max_len - 1, len(ids) * 2 + 16)
-            out = greedy_onnx(enc, dec, ids, n_dec, heads, dh, specials["tgt_bos"], specials["tgt_eos"], steps) if ids else []
-            hyps.append(sp_tgt.decode([tgt_vocab[i] for i in out]) if out else "")
-        results[label] = (hyps, time.time() - t0)
-        print(f"[eval] {label}: {len(src)} sentences in {results[label][1]:.0f} s")
-
-    fp, q = results["fp32"][0], results["int8"][0]
-    same = sum(a == b for a, b in zip(fp, q))
-    lines = [
-        f"## int8 vs fp32 on {test_set} zh-en (first {len(src)} sentences, greedy)",
-        "",
-        "| model | BLEU | chrF | CPU time (Python ORT, runner) |",
-        "|---|---|---|---|",
-    ]
-    for label in ("fp32", "int8"):
-        hyps, secs = results[label]
-        bleu = sacrebleu.corpus_bleu(hyps, [ref]).score
-        chrf = sacrebleu.corpus_chrf(hyps, [ref]).score
-        lines.append(f"| {label} | {bleu:.2f} | {chrf:.2f} | {secs:.0f} s |")
-    lines += ["", f"Identical output: {same}/{len(src)} sentences ({100.0 * same / len(src):.1f}%).", ""]
-    diffs = [(s, a, b) for s, a, b in zip(src, fp, q) if a != b]
-    if diffs:
-        lines += ["### Sentences where they differ (first 15)", ""]
-        for s, a, b in diffs[:15]:
-            lines += [f"- {s}", f"  - fp32: {a}", f"  - int8: {b}"]
-    return "\n".join(lines) + "\n"
-
-
-def package(out, shared, enc_path, dec_path, zpath, model_json, revision):
-    out.mkdir(parents=True)
-    quantised = model_json["quantization"] != "none"
-    shutil.copy(enc_path, out / "encoder.onnx")
-    shutil.copy(dec_path, out / "decoder.onnx")
-    for name in ("src_spm.tsv", "tgt_vocab.txt"):
-        shutil.copy(shared / name, out / name)
-    (out / "model.json").write_text(json.dumps(model_json, indent=2), encoding="utf-8")
+    shutil.copy(enc_fp32 if args.no_quantize else enc_q, out / "encoder.onnx")
+    shutil.copy(dec_fp32 if args.no_quantize else dec_q, out / "decoder.onnx")
     (out / "LICENSE.txt").write_text(
         "quickmt-zh-en by quickmt (https://huggingface.co/quickmt/quickmt-zh-en)\n"
         "Licensed under Creative Commons Attribution 4.0 International (CC-BY-4.0):\n"
         "https://creativecommons.org/licenses/by/4.0/\n"
         "Changes: converted from the eole checkpoint to ONNX"
-        + (" and quantised to int8" if quantised else "") + ".\n",
+        + ("" if args.no_quantize else " and quantised to int8") + ".\n",
         encoding="utf-8",
     )
     (out / "README.txt").write_text(
-        f"quickmt zh->en for Pop-Up OCR (ONNX Runtime), {'int8' if quantised else 'fp32'}.\n"
+        "quickmt zh->en for Pop-Up OCR (ONNX Runtime).\n"
         "encoder.onnx: src_ids -> cross_k_i/cross_v_i; decoder.onnx: one greedy/beam step with KV cache.\n"
         "Decoding: start with token tgt_bos at step 0, feed empty past (T=0), stop at tgt_eos.\n"
         "Source tokens: SentencePiece unigram (src_spm.tsv), no BOS/EOS added.\n",
@@ -594,17 +500,18 @@ def package(out, shared, enc_path, dec_path, zpath, model_json, revision):
     )
     files = sorted(p for p in out.iterdir() if p.is_file())
     manifest = {
-        "model": REPO, "revision": revision,
+        "model": REPO, "revision": args.revision,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "files": {p.name: {"bytes": p.stat().st_size, "sha256": sha256(p)} for p in files},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
+    zpath = Path(args.zip)
     zpath.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(out.iterdir()):
             z.write(p, p.name)
-    print(f"wrote {zpath} ({zpath.stat().st_size >> 20} MB)")
+    print(f"\nwrote {zpath} ({zpath.stat().st_size >> 20} MB)")
 
 
 if __name__ == "__main__":
