@@ -1,0 +1,99 @@
+name: Evaluate zh-en translation engines
+
+# Runs Bergamot (slimt), quickmt (int8 ONNX) and VoxNexus-MT-0.6B (Q4_0 GGUF) on the same WMT zh-en
+# sentences and scores them with COMET, BLEU and chrF. VoxNexus weights are gated on Hugging Face:
+# the HF_TOKEN secret must belong to an account that accepted the model's license.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sentences:
+        description: "Sentences per test set (WMT20 and WMT22)"
+        required: false
+        default: "500"
+      voxnexus_release:
+        description: "voxnexus-mt.cpp release tag (prebuilt Linux x64 CLI)"
+        required: false
+        default: "v0.1.2"
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      EVAL: build/eval
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install sacrebleu unbabel-comet onnxruntime sentencepiece numpy huggingface_hub
+
+      - name: Fetch test sets
+        run: python scripts/python/eval_zh_en.py prepare --dir "$EVAL" --n "${{ inputs.sentences }}"
+
+      - name: quickmt (int8 ONNX)
+        continue-on-error: true
+        run: python scripts/python/eval_zh_en.py quickmt --dir "$EVAL"
+
+      - name: VoxNexus-MT-0.6B (Q4_0)
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then echo "::error::HF_TOKEN secret is not set"; exit 1; fi
+          mkdir -p vnx && cd vnx
+          gh release download "${{ inputs.voxnexus_release }}" -R VoxNexusAI/voxnexus-mt.cpp -p '*linux-x64.tar.gz'
+          tar xzf *.tar.gz
+          CLI=$(find . -name voxnexus-mt-cli -type f | head -1)
+          chmod +x "$CLI"
+          curl -fL -H "Authorization: Bearer $HF_TOKEN" -o model.gguf \
+            https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/resolve/main/VoxNexus-MT-0.6B-Q4_0.gguf
+          ls -l model.gguf
+          export LD_LIBRARY_PATH="$(dirname "$CLI"):$(dirname "$(dirname "$CLI")")/lib:${LD_LIBRARY_PATH:-}"
+          cd ..
+          for s in wmt20 wmt22; do
+            start=$(date +%s)
+            "vnx/$CLI" -m vnx/model.gguf -s zh -t en -f "$EVAL/src_$s.txt" > "$EVAL/hyp_voxnexus_$s.txt"
+            echo $(( $(date +%s) - start )) > "$EVAL/time_voxnexus_$s.txt"
+            wc -l "$EVAL/src_$s.txt" "$EVAL/hyp_voxnexus_$s.txt"
+          done
+
+      - name: Bergamot (slimt, the app's engine)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libopenblas-dev libpcre2-dev pybind11-dev
+          git clone --depth 1 --recurse-submodules --shallow-submodules -b playtranslate-android https://github.com/infdeskj5/slimt slimt-src
+          CMAKE_ARGS="-DBLA_VENDOR=OpenBLAS -DWITH_GEMMOLOGY=ON -DUSE_AVX2=ON -DUSE_SSSE3=ON -DUSE_SSE2=ON" \
+            python -m pip install -v ./slimt-src pyyaml appdirs
+          python scripts/python/eval_zh_en.py bergamot --dir "$EVAL"
+
+      - name: Score
+        run: |
+          python scripts/python/eval_zh_en.py score --dir "$EVAL"
+          cat "$EVAL/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zh-en-eval
+          path: |
+            build/eval/*.txt
+            build/eval/report.md
