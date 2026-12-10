@@ -97,6 +97,17 @@ def main():
 
     # --- g2pW ---
     from g2pw import G2PWConverter
+    # The official zip (storage.googleapis.com/esun-ai/g2pW/G2PWModel-v2-onnx.zip) is gone (404).
+    # This mirror holds the same model folder; its g2pW.onnx has the same SHA-256 as the two
+    # independent G2PWModel-v2-onnx mirrors (2eb3c71f...cbd0).
+    mdir = d / "G2PWModel"
+    mirror = "https://huggingface.co/alextomcat/G2PWModel/resolve/86417ec388c4ccde374ef14427f9ee39945524a3/"
+    for name, local in (("g2pW.onnx", "g2pw.onnx"), ("config.py", "config.py"), ("version", "version"),
+                        ("POLYPHONIC_CHARS.txt", "POLYPHONIC_CHARS.txt"), ("MONOPHONIC_CHARS.txt", "MONOPHONIC_CHARS.txt")):
+        fetch(mirror + name, mdir / local)
+    import hashlib
+    h = hashlib.sha256((mdir / "g2pw.onnx").read_bytes()).hexdigest()
+    assert h == "2eb3c71fd95117b2e1abef8d2d0cd78aae894bbe7f0fac105ddc9c32ce63cbd0", h
     conv = G2PWConverter(model_dir=str(d / "G2PWModel"), style="pinyin", enable_non_tradional_chinese=True)
     conv([data[0][0]])  # warm-up
     out, t0 = [], time.time()
