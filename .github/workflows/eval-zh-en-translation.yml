@@ -80,7 +80,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build libopenblas-dev libpcre2-dev pybind11-dev
           git clone --depth 1 --recurse-submodules --shallow-submodules -b playtranslate-android https://github.com/infdeskj5/slimt slimt-src
-          CMAKE_ARGS="-DBLA_VENDOR=OpenBLAS -DWITH_GEMMOLOGY=ON -DUSE_AVX2=ON -DUSE_SSSE3=ON -DUSE_SSE2=ON" \
+          CMAKE_ARGS="-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBLA_VENDOR=OpenBLAS -DWITH_GEMMOLOGY=ON -DUSE_AVX2=ON -DUSE_SSSE3=ON -DUSE_SSE2=ON" \
             python -m pip install -v ./slimt-src pyyaml appdirs
           python scripts/python/eval_zh_en.py bergamot --dir "$EVAL"
 
