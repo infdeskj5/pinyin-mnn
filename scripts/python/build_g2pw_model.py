@@ -7,6 +7,7 @@ Source model:
   https://github.com/GitYCC/g2pW (INTERSPEECH 2022)
   Official pretrained ONNX release:
     https://storage.googleapis.com/esun-ai/g2pW/G2PWModel-v2-onnx.zip
+    (now 404; fetched from a pinned Hugging Face copy, see G2PW_MIRROR_BASE)
   (Same release used by GitYCC/g2pW itself and by mozillazg/pypinyin-g2pW --
   there is exactly one official checkpoint; no PyTorch->ONNX conversion is
   needed here, only ONNX->MNN.)
@@ -89,7 +90,18 @@ except ImportError:
     sys.exit(1)
 
 
-G2PW_MODEL_ZIP_URL = "https://storage.googleapis.com/esun-ai/g2pW/G2PWModel-v2-onnx.zip"
+# The official zip (https://storage.googleapis.com/esun-ai/g2pW/G2PWModel-v2-onnx.zip) is gone
+# (HTTP 404). Its files are fetched one by one from a Hugging Face copy pinned to a commit;
+# g2pW.onnx is checked against the sha256 that independent mirrors of the v2 zip agree on.
+G2PW_MIRROR_BASE = "https://huggingface.co/alextomcat/G2PWModel/resolve/86417ec388c4ccde374ef14427f9ee39945524a3/"
+G2PW_MIRROR_FILES = {  # mirror name -> name inside the original zip
+    "g2pW.onnx": "g2pw.onnx",
+    "config.py": "config.py",
+    "version": "version",
+    "POLYPHONIC_CHARS.txt": "POLYPHONIC_CHARS.txt",
+    "MONOPHONIC_CHARS.txt": "MONOPHONIC_CHARS.txt",
+}
+G2PW_ONNX_SHA256 = "2eb3c71fd95117b2e1abef8d2d0cd78aae894bbe7f0fac105ddc9c32ce63cbd0"
 
 # Small auxiliary files that ship inside the g2pW *python package* (not the
 # model zip) -- fetched straight from the repo at a pinned commit so the
@@ -147,22 +159,16 @@ def find_mnn_convert():
     fail("mnnconvert not found. Install with: pip install mnn")
 
 
-def download_g2pw_model_zip(dest_zip):
-    log(f"Downloading {G2PW_MODEL_ZIP_URL} -> {dest_zip}")
-    urlretrieve(G2PW_MODEL_ZIP_URL, dest_zip)
-    if not dest_zip.exists() or dest_zip.stat().st_size < 1_000_000:
-        fail(f"Downloaded file looks too small: {dest_zip}")
-
-
-def extract_zip(zip_path, dest_dir):
+def download_g2pw_model(dest_dir):
+    """Recreates the extracted G2PWModel-v2-onnx folder from the pinned mirror."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(dest_dir)
-    # The zip contains a single top-level folder (per g2pw/api.py's
-    # download_model()); find it.
-    entries = [p for p in dest_dir.iterdir() if p.is_dir()]
-    if len(entries) == 1:
-        return entries[0]
+    for remote, local in G2PW_MIRROR_FILES.items():
+        url = G2PW_MIRROR_BASE + remote
+        log(f"Downloading {url} -> {dest_dir / local}")
+        urlretrieve(url, dest_dir / local)
+    digest = sha256_file(dest_dir / "g2pw.onnx")
+    if digest != G2PW_ONNX_SHA256:
+        fail(f"g2pw.onnx sha256 {digest} != expected {G2PW_ONNX_SHA256}")
     return dest_dir
 
 
@@ -236,7 +242,8 @@ Generated at:
   {manifest['generated_at_utc']}
 
 Source:
-  {G2PW_MODEL_ZIP_URL}
+  {G2PW_MIRROR_BASE} (g2pw.onnx sha256 {G2PW_ONNX_SHA256};
+  same files as the now-dead G2PWModel-v2-onnx.zip)
   g2pW repo commit (for aux files): {manifest['g2pw_repo_commit']}
   weightQuantBits: {manifest['weight_quant_bits']}
 
@@ -339,17 +346,16 @@ def main():
     manifest = {
         "purpose": "g2pW polyphone disambiguation model (ONNX->MNN) + aux data",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_zip_url": G2PW_MODEL_ZIP_URL,
+        "source_url": G2PW_MIRROR_BASE,
+        "source_onnx_sha256": G2PW_ONNX_SHA256,
         "g2pw_repo_commit": args.g2pw_commit,
         "weight_quant_bits": args.weight_quant_bits,
     }
 
     try:
-        # 1. Official model zip (contains g2pw.onnx, POLYPHONIC_CHARS.txt,
+        # 1. Official model files (the v2 zip's contents: g2pw.onnx, POLYPHONIC_CHARS.txt,
         #    MONOPHONIC_CHARS.txt, config.py, version).
-        zip_path_local = work_dir / "G2PWModel-v2-onnx.zip"
-        download_g2pw_model_zip(zip_path_local)
-        model_dir = extract_zip(zip_path_local, work_dir / "extracted")
+        model_dir = download_g2pw_model(work_dir / "extracted")
 
         onnx_path = model_dir / "g2pw.onnx"
         if not onnx_path.exists():
