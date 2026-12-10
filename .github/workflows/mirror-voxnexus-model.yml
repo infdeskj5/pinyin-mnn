@@ -1,0 +1,68 @@
+name: Mirror VoxNexus-MT-0.6B (Q4_0 GGUF)
+
+# Re-hosts the gated Hugging Face GGUF so the app can download it without a token.
+# Allowed by the VoxNexus MT Community License 1.0 (sections 2.1, 2.4) provided the release
+# ships the license, the Gemma Terms and the unmodified NOTICE file (section 5.1), which it does.
+# HF_TOKEN must belong to an account that accepted the license on the model page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or update"
+        required: true
+        default: "voxnexus-mt-0.6b-v1"
+      revision:
+        description: "Hugging Face revision of voxnexusai/VoxNexus-MT-0.6B-GGUF"
+        required: true
+        default: "a61ddc99b6387b86324195b47aae6de5e6f3f857"
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download from Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p out && cd out
+          base="https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/resolve/${{ inputs.revision }}"
+          for f in VoxNexus-MT-0.6B-Q4_0.gguf LICENSE NOTICE GEMMA_TERMS SHA256SUMS; do
+            curl -fL --retry 3 -H "Authorization: Bearer $HF_TOKEN" -o "$f" "$base/$f"
+          done
+          grep 'VoxNexus-MT-0.6B-Q4_0.gguf' SHA256SUMS | sha256sum -c -
+          ls -l
+
+      - name: Write release notes
+        run: |
+          cat > notes.md <<'NOTES'
+          Unmodified mirror of `VoxNexus-MT-0.6B-Q4_0.gguf` from [voxnexusai/VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF) (revision `${{ inputs.revision }}`), used by Pop-Up OCR for offline zh -> en translation.
+
+          **License:** the model is licensed under the **VoxNexus MT Community License 1.0** (`LICENSE`) and is derived from Gemma, which is provided under and subject to the **Gemma Terms of Use** (`GEMMA_TERMS`, gemma.ai/resources/terms). See also `NOTICE`. By downloading or using the model you agree to both.
+
+          Evaluation, research and non-commercial use are free. Commercial use is free only for organizations with annual revenue up to USD 1,000,000 and requires registration first (https://voxnexus.ai/community-license/register); above that threshold an Enterprise License is required. Commercial users must display "Powered by VoxNexus".
+
+          Inference engine: [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp) (MIT). Upstream llama.cpp does not run this model.
+          NOTES
+          sed -i 's/^          //' notes.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: VoxNexus-MT-0.6B Q4_0 GGUF (mirror)
+          body_path: notes.md
+          fail_on_unmatched_files: true
+          files: |
+            out/VoxNexus-MT-0.6B-Q4_0.gguf
+            out/LICENSE
+            out/NOTICE
+            out/GEMMA_TERMS
+            out/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
