@@ -32,6 +32,16 @@ DR_FILES = ("poly_bert_model.onnx", "polydict.json", "polychar.txt", "vocab.txt"
 MARK = "▁"
 
 
+def norm(py):
+    """One spelling for u-umlaut: CPP writes lu:4, BertPoly lv4/jve2, others lü4/jue2."""
+    if py is None:
+        return None
+    py = py.strip().replace("u:", "v").replace("ü", "v")
+    if py[:1] in "jqxy":
+        py = py[0] + py[1:].replace("v", "u")
+    return py
+
+
 def fetch(url, dest):
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -144,7 +154,8 @@ def main():
     times["pypinyin"] = (time.time() - t0) / len(data)
     preds["pypinyin"] = out
 
-    gold = [lb for *_, lb in data]
+    gold = [norm(lb) for *_, lb in data]
+    preds = {k: [norm(x) for x in v] for k, v in preds.items()}
     chars = [ch for _, _, ch, _ in data]
     both = [k for k, ch in enumerate(chars) if ch in bp.chars]
     gold_outside = sum(1 for k in both if (chars[k], gold[k]) not in {bp.labels[j + 1] for j in bp.by_char[chars[k]]})
@@ -170,6 +181,18 @@ def main():
         L.append(f"| {name} | {all_col} | {100*ok_b/n_b:.2f}% ({ok_b}/{n_b}) | {t:.1f} |")
     L += ["", "Combining them (BertPoly for its characters, g2pW elsewhere) would score: " +
           "{:.2f}%".format(100 * sum(1 for k in allidx if (preds['bertpoly (masked)'][k] if k in set(both) else preds['g2pw'][k]) == gold[k]) / len(data)), ""]
+
+    L += ["## g2pW's most frequent errors (all sentences)", "",
+          "| char | errors / n | gold -> most common wrong prediction |", "|---|---|---|"]
+    errs = defaultdict(Counter)
+    for k in allidx:
+        if preds["g2pw"][k] != gold[k]:
+            errs[chars[k]][(gold[k], preds["g2pw"][k])] += 1
+    for ch, c in sorted(errs.items(), key=lambda kv: -sum(kv[1].values()))[:20]:
+        n = sum(1 for x in chars if x == ch)
+        (g, w), m = c.most_common(1)[0]
+        L.append(f"| {ch} | {sum(c.values())} / {n} | {g} -> {w} ({m}x) |")
+    L.append("")
 
     L += ["## Per character (the 20 most frequent BertPoly characters in the test set)", "",
           "| char | n | g2pW | BertPoly masked | pypinyin |", "|---|---|---|---|---|"]
