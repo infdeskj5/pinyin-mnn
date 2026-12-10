@@ -1,0 +1,32 @@
+name: Evaluate polyphone disambiguation (g2pW vs BertPoly)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install onnxruntime numpy pypinyin requests tqdm transformers \
+            "git+https://github.com/GitYCC/g2pW@36c3fcce93aebfcb54803d2ad6677023a28ad950"
+      - name: Evaluate
+        run: |
+          python scripts/python/eval_g2p.py --dir build/g2p-eval --report build/g2p-eval/report.md
+          cat build/g2p-eval/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g2p-eval
+          path: build/g2p-eval/report.md
