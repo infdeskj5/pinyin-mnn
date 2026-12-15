@@ -1,0 +1,53 @@
+name: Build PP-OCRv6 models (tiny + small, fp16 + int8)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or update"
+        required: true
+        default: "paddle-v6-models-v1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: scripts/python/requirements_paddle_v6.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r scripts/python/requirements_paddle_v6.txt
+
+      # The mnn 3.5.0 wheel is marked as needing an executable stack, which the runner refuses.
+      - name: Clear the executable-stack mark of the mnn wheel
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
+          find "$(python -c 'import sysconfig; print(sysconfig.get_paths()["platlib"])')" -name "*.so*" -path "*[mM][nN][nN]*" -print -exec patchelf --clear-execstack {} \;
+          python -c "import MNN; print('MNN', MNN.version())"
+
+      - name: Convert and check the models
+        run: python scripts/python/build_paddle_v6_models.py
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: PP-OCRv6 MNN models (tiny + small, fp16 + int8)
+          body: |
+            PP-OCRv6 tiny and small by [PaddlePaddle](https://github.com/PaddlePaddle/PaddleOCR) (Apache-2.0), converted to MNN for Pop-Up OCR.
+            Each zip holds `det.mnn` (finds the text), `rec.mnn` (reads it), `keys.txt` and `manifest.json` (sources, hashes, checks).
+            The int8 sets need an MNN built with `MNN_LOW_MEMORY=ON` to compute in int8.
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: build/paddle-v6/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

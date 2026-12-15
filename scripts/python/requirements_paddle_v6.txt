@@ -1,0 +1,9 @@
+# Requirements for build_paddle_v6_models.py (PP-OCRv6 ONNX -> MNN, fp16 and int8).
+huggingface_hub==1.8.0
+PyYAML==6.0.3
+# Same converter version as the small models already in the app.
+mnn==3.5.0
+# Only to check the converted models against the originals.
+onnxruntime==1.19.2
+numpy==2.0.2
+Pillow==11.3.0
