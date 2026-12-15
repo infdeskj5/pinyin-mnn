@@ -6,7 +6,9 @@ marked with U+2581 on each side, gold pinyin with tone digit, 5 = neutral).
 
 Systems:
   g2pw      GitYCC/g2pW, official ONNX checkpoint G2PWModel-v2 (the one build_g2pw_model.py converts to
-            MNN for the app). Note: g2pW was trained on CPP's training split.
+            MNN for the app). Note: this is not the model behind the paper's 99.08% on CPP. It was
+            trained on the authors' own Traditional-Chinese data with Taiwan readings (he2 -> han4),
+            so part of its "errors" here are a different standard. train_g2pw.py trains on CPP.
   bertpoly  the poly_bert_model.onnx shipped in the ASLP-lab/DiffRhythm Space (Amphion's g2p,
             6-layer 384-dim BERT, 159 characters / 391 classes). "raw" = argmax over all classes as
             DiffRhythm does it; "masked" = argmax restricted to the character's own classes.
@@ -170,7 +172,7 @@ def main():
          f"CPP test set, {len(data)} sentences, one polyphonic character each ({len(set(chars))} distinct characters).",
          f"BertPoly knows {len(bp.chars)} characters; they cover {len(both)} test sentences ({100*len(both)/len(data):.1f}%). "
          f"In {gold_outside} of those the gold reading is not among BertPoly's classes for that character.",
-         "g2pW was trained on CPP's training split; BertPoly's training data is not documented.", "",
+         "This g2pW checkpoint (v2) uses Taiwan readings and was not trained on CPP; BertPoly's training data is not documented.", "",
          "## Accuracy", "",
          "| system | all sentences | the 159 BertPoly characters | ms / sentence (runner CPU) |", "|---|---|---|---|"]
     for name in ("g2pw", "bertpoly (raw)", "bertpoly (masked)", "pypinyin"):

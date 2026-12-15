@@ -1,0 +1,10 @@
+# Requirements for train_g2pw.py (retrain g2pW on CPP, export to ONNX, convert to MNN).
+# torch comes from the CPU index, see .github/workflows/train-g2pw.yml.
+transformers==4.57.1
+g2pw @ git+https://github.com/GitYCC/g2pW@b9328ce8129c4717a70f16a2688542a0197541dd
+huggingface_hub==0.36.0
+onnx==1.17.0
+onnxruntime==1.19.2
+mnn==3.5.0
+numpy==2.0.2
+protobuf==6.33.6
