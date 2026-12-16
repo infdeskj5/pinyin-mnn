@@ -1,4 +1,4 @@
-name: Evaluate public polyphone models (g2pM, G2PWModel_zh-Hans)
+name: Evaluate public polyphone models (g2pM, g2pS) against g2pW
 
 on:
   push:
@@ -17,14 +17,17 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # g2pS is third-party code that runs here
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: |
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
-          python -m pip install onnxruntime==1.22.1 numpy==2.0.2 requests tqdm transformers==4.57.1 g2pM==0.1.2.5 \
-            "git+https://github.com/GitYCC/g2pW@b9328ce8129c4717a70f16a2688542a0197541dd"
+          python -m pip install -r scripts/python/requirements_g2pw_train.txt g2pM==0.1.2.5
+      - name: Quick run on a few sentences
+        run: python scripts/python/eval_public_g2p.py --limit 200
       - name: Evaluate
         shell: bash
         run: |
