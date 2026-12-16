@@ -78,6 +78,9 @@ class G2pw:
         self.s2t = {p[0]: p[1] for p in pairs(aux["bert-base-chinese_s2t_dict.txt"]) if len(p) > 1}
         self.tokenizer = BertTokenizer.from_pretrained("bert-base-chinese")
         self.session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        # The zh-Hans export also exposes forward()'s eps argument (default 1e-6) as an input.
+        self.extra = {i.name: np.array(1e-6, dtype=np.float64 if "double" in i.type else np.float32).reshape([1] * len(i.shape))
+                      for i in self.session.get_inputs() if i.name == "eps"}
 
     def to_pinyin(self, b):
         return None if b is None or b[:-1] not in self.pinyin else self.pinyin[b[:-1]] + b[-1]
@@ -103,9 +106,11 @@ class G2pw:
                 out[k] = self.to_pinyin(self.labels[p])
         single = jobs[::max(1, len(jobs) // 100)]
         t = time.time()
-        for j in single:
-            self.forward([j])
-        return out, 1000 * (time.time() - t) / len(single)
+        alone = [self.to_pinyin(self.labels[self.forward([j])[0]]) for j in single]
+        ms = 1000 * (time.time() - t) / len(single)
+        same = sum(p == out[j[0]] for p, j in zip(alone, single))
+        assert same >= 0.97 * len(single), f"only {same}/{len(single)} predictions are the same alone and in a batch"
+        return out, ms
 
     def forward(self, jobs):
         n = max(len(j[1]) for j in jobs)
@@ -117,7 +122,8 @@ class G2pw:
             mask[r, self.candidates[char]] = 1
         probs = self.session.run(None, {
             "input_ids": ids, "token_type_ids": np.zeros_like(ids), "attention_mask": attention, "phoneme_mask": mask,
-            "char_ids": np.array([self.chars[j[3]] for j in jobs]), "position_ids": np.array([j[2] for j in jobs])})[0]
+            "char_ids": np.array([self.chars[j[3]] for j in jobs]), "position_ids": np.array([j[2] for j in jobs]),
+            **self.extra})[0]
         assert probs.shape == mask.shape, f"model has {probs.shape[1]} labels, table has {len(self.labels)}"
         return probs.argmax(-1)
 
