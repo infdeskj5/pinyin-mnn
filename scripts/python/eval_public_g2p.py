@@ -3,7 +3,9 @@
 Scores public polyphone models on the CPP test set (one marked character per sentence):
 
   g2pM     kakaobrain/g2pM, the CPP authors' own 2 MB BiLSTM, trained on CPP's training split
-  zh-Hans  baicai1145/G2PWModel_zh-Hans, a g2pW said to be retrained on simplified Chinese
+  zh-Hans  baicai1145/G2PWModel_zh-Hans, a g2pW said to be retrained on simplified Chinese. Its
+           network has 1046 readings and 1310 characters, but the table published with it is v2's
+           (1305 and 3582), so its outputs cannot be decoded; reported as not scorable.
   v2       G2PWModel-v2, the checkpoint in g2pw-model-v1, as a control (eval_g2p.py measured 87.97%)
 
 The g2pW models have tables keyed by traditional characters, so each is run twice: with the whole
@@ -81,6 +83,10 @@ class G2pw:
         # The zh-Hans export also exposes forward()'s eps argument (default 1e-6) as an input.
         self.extra = {i.name: np.array(1e-6, dtype=np.float64 if "double" in i.type else np.float32).reshape([1] * len(i.shape))
                       for i in self.session.get_inputs() if i.name == "eps"}
+        width = next(i.shape[1] for i in self.session.get_inputs() if i.name == "phoneme_mask")
+        self.problem = None
+        if isinstance(width, int) and width != len(self.labels):
+            self.problem = f"not scorable: the model has {width} readings, its published table {len(self.labels)}"
 
     def to_pinyin(self, b):
         return None if b is None or b[:-1] not in self.pinyin else self.pinyin[b[:-1]] + b[-1]
@@ -144,12 +150,15 @@ def main():
         readings[c].add(py)
     multi = [k for k, r in enumerate(data) if len(readings[r[2]]) > 1]
 
-    results = {}
+    results, unscorable = {}, {}
     if "g2pM" in a.only:
         results["g2pM"] = run_g2pm(data)
     for name in ("zh-Hans", "v2"):
         if name in a.only:
             model = G2pw(name, work)
+            if model.problem:
+                unscorable[name] = model.problem
+                continue
             results[f"{name}, sentence to traditional"] = model.run(data, True)
             results[f"{name}, sentence left simplified"] = model.run(data, False)
             del model
@@ -169,6 +178,7 @@ def main():
         top = sorted(wrong.items(), key=lambda kv: -sum(kv[1].values()))[:15]
         errors += ["", f"## Most frequent errors: {name}", "", "| char | errors | most common: gold -> predicted |", "|---|---|---|"]
         errors += [f"| {c} | {sum(n.values())} | {n.most_common(1)[0][0]} ({n.most_common(1)[0][1]}x) |" for c, n in top]
+    L += [f"| {name} | {why} | | |" for name, why in unscorable.items()]
     report = "\n".join(L + errors) + "\n"
     (work / "report.md").write_text(report, encoding="utf-8")
     print(report)
