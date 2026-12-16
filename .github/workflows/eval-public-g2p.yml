@@ -1,0 +1,36 @@
+name: Evaluate public polyphone models (g2pM, G2PWModel_zh-Hans)
+
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/eval-public-g2p.yml
+      - scripts/python/eval_public_g2p.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          python -m pip install onnxruntime==1.22.1 numpy==2.0.2 requests tqdm transformers==4.57.1 g2pM==0.1.2.5 \
+            "git+https://github.com/GitYCC/g2pW@b9328ce8129c4717a70f16a2688542a0197541dd"
+      - name: Evaluate
+        shell: bash
+        run: |
+          python scripts/python/eval_public_g2p.py
+          cat build/public-g2p/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-g2p-eval
+          path: build/public-g2p/report.md
