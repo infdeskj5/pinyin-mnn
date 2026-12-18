@@ -101,7 +101,7 @@ def run_ltp(texts, batch=32):
     from huggingface_hub import snapshot_download
     from ltp import LTP
     torch.set_num_threads(os.cpu_count() or 2)
-    model = LTP.from_pretrained(snapshot_download(LTP_REPO, revision=LTP_REVISION))
+    model = LTP(snapshot_download(LTP_REPO, revision=LTP_REVISION))  # a factory that reads the folder's config
     out = [None] * len(texts)
     order = sorted(range(len(texts)), key=lambda k: len(texts[k]))
     t = time.time()
