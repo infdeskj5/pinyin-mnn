@@ -1,0 +1,74 @@
+name: Word splitting (LTP vs pinyin-pro) and g2pM/g2pS on everyday sentences
+
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/eval-segmentation.yml
+      - scripts/python/eval_segmentation.py
+      - scripts/node/pinyin_pro_segment.js
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  segmentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: |
+          # The versions popup-ocr used to export LTP/small to ONNX
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            torch==2.4.1+cpu transformers==4.44.2 huggingface_hub==0.24.6 ltp_core==0.1.4 ltp==4.2.14 numpy==2.0.2
+          npm install --prefix build/node --ignore-scripts --no-audit pinyin-pro@3.29.5 @pinyin-pro/data@1.3.1
+      - name: Quick run
+        run: |
+          python scripts/python/eval_segmentation.py ltp --limit 100 --dir build/quick
+          python scripts/python/eval_segmentation.py report --dir build/quick
+      - name: Segment
+        shell: bash
+        run: |
+          python scripts/python/eval_segmentation.py ltp
+          python scripts/python/eval_segmentation.py report
+          cat build/segmentation/segmentation.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: segmentation
+          path: |
+            build/segmentation/segmentation.md
+            build/segmentation/ltp_everyday.json
+            build/segmentation/ltp_gold_sets.json
+
+  small-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # g2pS is third-party code that runs here
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          python -m pip install -r scripts/python/requirements_g2pw_train.txt g2pM==0.1.2.5
+      - name: Quick run
+        run: python scripts/python/eval_segmentation.py g2p --limit 100 --dir build/quick
+      - name: Read everyday sentences
+        run: python scripts/python/eval_segmentation.py g2p
+      - uses: actions/upload-artifact@v4
+        with:
+          name: small-models
+          path: build/segmentation/g2p_everyday.json
