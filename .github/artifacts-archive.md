@@ -1,0 +1,37 @@
+Files that GitHub Actions runs in this repository kept as workflow artifacts, moved here to free the artifact storage quota. Each zip is the artifact exactly as GitHub served it. The name says which artifact and which run made it: `<artifact>-run<run id>.zip`. The run is at `https://github.com/infdeskj5/pinyin-mnn/actions/runs/<run id>`. The table at the end gives each run's workflow, commit, date and size, and `SHA256SUMS.txt` holds the checksums.
+
+These are test results and a training checkpoint, not models for apps. The models are in the other releases.
+
+## g2pW retraining (branch `retrain-g2pw`)
+
+- **`checkpoint-run49676570778.zip`** (about 1.7 GB). Workflow "Retrain g2pW on CPP and release it", `train-g2pw.yml`. This is the PyTorch checkpoint from the last training round, the one the `g2pw-model-v3` release was converted from.
+  - `best.pt` holds the weights of the epoch that scored best on the CPP dev split, which are the weights inside `g2pw-model-v3`.
+  - `state.pt` is the resume state: model, optimizer, step counter and per-epoch history. A new round can carry on training from it.
+  - Keep this only to train further or to convert again (ONNX, MNN). The app does not use it.
+
+## Polyphone model tests
+
+- **`g2p-eval-run48454075413.zip`** and **`g2p-eval-run48459580912.zip`**. Workflow "Evaluate polyphone disambiguation (g2pW vs BertPoly)", `eval-g2p.yml`. These are `report.md` files scoring the original g2pW MNN pack (v2) against BertPoly and pypinyin on the CPP test set. The second run is the corrected one: it treats `ü`/`v`/`u:` spellings as the same and lists g2pW's most frequent errors. This is where the 88% figure for the old Taiwan-trained pack came from.
+- **`public-g2p-eval-run49718598305.zip`** and **`public-g2p-eval-run49733404741.zip`**. Workflow "Evaluate public polyphone models", `eval-public-g2p.yml`. These are `report.md` files scoring public models against their published CPP numbers.
+  - The first run covers g2pM and G2PWModel_zh-Hans. zh-Hans is reported as not scorable because its published table does not match the model.
+  - The second run adds g2pS (1M and Pro) and the retrained g2pW v3, and a separate check on AISHELL-3 transcripts. Results: g2pM 97.31%, g2pS-1M 98.23%, g2pW v3 99.05% on CPP.
+- **`everyday-eval-run49738606617.zip`**. Workflow "Evaluate pinyin-pro and g2pW on everyday sentences", `eval-everyday.yml`.
+  - `everyday.md` is the report: pinyin-pro, g2pW v3 and their combinations on the AISHELL-3 test transcripts, about 20,000 everyday sentences.
+  - `everyday.json` has each scored character with its context, the reference reading and every system's reading. It is the base of the hand-checked benchmark.
+
+## Word splitting and small models (branch `retrain-g2pw`)
+
+Both artifacts below come from run 50204147459, workflow "Word splitting (LTP vs pinyin-pro) and g2pM/g2pS on everyday sentences", `eval-segmentation.yml`.
+
+- **`segmentation-run50204147459.zip`**.
+  - `segmentation.md` gives word-splitting F1 for LTP/small (the app's splitter) against pinyin-pro's `segment()`, with and without the @pinyin-pro/data "modern" dictionary. The test sets are SIGHAN 2005 PKU and MSR and UD Chinese GSDSimp. LTP scored 95.2 / 88.2 / 80.0, pinyin-pro with the modern dictionary 76.6 / 76.8 / 69.0.
+  - `ltp_everyday.json` holds LTP's words and part-of-speech tags for the everyday sentences.
+  - `ltp_gold_sets.json` holds LTP's output on the three gold sets.
+- **`small-models-run50204147459.zip`**. `g2p_everyday.json` has the readings of g2pM, g2pS-1M and g2pS-Pro for the everyday sentences, with the models' sizes. These were used to check whether a small model could stand in for g2pW. On everyday text they scored 92–93% against 98.4% for g2pW v3. In the app's pipeline, g2pS made results worse and g2pM added only 0.15 points.
+
+## zh-en translation tests (branch `main`)
+
+- **`zh-en-eval-run48439838578.zip`**, **`zh-en-eval-run48443112151.zip`** and **`zh-en-eval-run48445584665.zip`**. Workflow "Evaluate zh-en translation engines", `eval-zh-en-translation.yml`.
+  - Bergamot (slimt), quickmt (int8 ONNX) and VoxNexus-MT-0.6B (Q4_0 GGUF) translated the same WMT20 and WMT22 zh-en sentences, scored with COMET, BLEU and chrF.
+  - Each zip has `report.md` and the systems' translations as `.txt` files.
+  - In the first two runs Bergamot failed to build, so they score only quickmt and VoxNexus. The fixes were for CMake 4 and then GCC 13. The last run, 48445584665, is the only one that includes Bergamot.

@@ -1,0 +1,126 @@
+name: Move workflow artifacts to a release
+
+# Downloads every workflow artifact of this repository, publishes the zips in a release with
+# .github/artifacts-archive.md as its notes, checks the uploads, and only then deletes the artifacts.
+# It stops before uploading anything if an artifact is not described in the notes file.
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/archive-artifacts.yml
+      - .github/artifacts-archive.md
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or add to"
+        required: true
+        default: "workflow-artifacts-2026-12"
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ inputs.release_tag || 'workflow-artifacts-2026-12' }}
+      NOTES: .github/artifacts-archive.md
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: List artifacts
+        id: list
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/artifacts?per_page=100" --paginate \
+            --jq '.artifacts[] | select(.expired | not) | [.id, .name, .workflow_run.id, .size_in_bytes, .created_at] | @tsv' \
+            > artifacts.tsv
+          cat artifacts.tsv
+          if [ -s artifacts.tsv ]; then echo "any=true" >> "$GITHUB_OUTPUT"; else echo "No artifacts to archive."; fi
+          missing=0
+          while IFS=$'\t' read -r id name run size created; do
+            asset="$name-run$run.zip"
+            grep -qF "\`$asset\`" "$NOTES" || { echo "::error::$asset is not described in $NOTES"; missing=1; }
+          done < artifacts.tsv
+          exit $missing
+
+      - name: Download artifacts
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          while IFS=$'\t' read -r id name run size created; do
+            asset="out/$name-run$run.zip"
+            curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -o "$asset" "https://api.github.com/repos/$REPO/actions/artifacts/$id/zip"
+            unzip -tq "$asset"
+            echo "$asset $(stat -c %s "$asset") bytes"
+          done < artifacts.tsv
+          (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          df -h .
+
+      - name: Write release notes
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          {
+            cat "$NOTES"
+            echo
+            echo "## Index"
+            echo
+            echo "| File | Workflow | Run | Commit | Branch | Created | Size |"
+            echo "|---|---|---|---|---|---|---|"
+            while IFS=$'\t' read -r id name run size created; do
+              info=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.name, .head_sha[0:7], .head_branch] | @tsv')
+              IFS=$'\t' read -r wf sha branch <<< "$info"
+              mb=$(awk -v b="$(stat -c %s "out/$name-run$run.zip")" 'BEGIN { printf "%.1f MB", b / 1e6 }')
+              echo "| \`$name-run$run.zip\` | $wf | [$run](https://github.com/$REPO/actions/runs/$run) | \`$sha\` | \`$branch\` | ${created%%T*} | $mb |"
+            done < artifacts.tsv
+          } > notes.md
+          cat notes.md
+
+      - name: Publish release
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
+            gh release upload "$TAG" --repo "$REPO" --clobber out/*
+          else
+            gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" --latest=false \
+              --title "Archived workflow artifacts (evaluations and g2pW training checkpoint)" \
+              --notes-file notes.md out/*
+          fi
+
+      - name: Check the uploads
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[] | [.name, .size, .state] | @tsv' > uploaded.tsv
+          cat uploaded.tsv
+          bad=0
+          for f in out/*; do
+            n=$(basename "$f")
+            want=$(stat -c %s "$f")
+            got=$(awk -F'\t' -v n="$n" '$1 == n && $3 == "uploaded" { print $2 }' uploaded.tsv)
+            [ "$got" = "$want" ] || { echo "::error::$n: release has '${got:-nothing}', expected $want bytes"; bad=1; }
+          done
+          exit $bad
+
+      - name: Delete the artifacts
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r id name run size created; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+            echo "deleted $name (run $run)"
+          done < artifacts.tsv
+          gh api "repos/$REPO/actions/artifacts" --jq '"artifacts left: \(.total_count)"'
