@@ -64,13 +64,33 @@ jobs:
             unzip -tq "$asset"
             echo "$asset $(stat -c %s "$asset") bytes"
           done < artifacts.tsv
-          (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd out && sha256sum *.zip > ../new.sums) && cat new.sums
           df -h .
+
+      - name: Publish release
+        if: steps.list.outputs.any == 'true'
+        run: |
+          set -euo pipefail
+          # Adding to an existing release keeps its other files and their checksums.
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release download "$TAG" --repo "$REPO" -p SHA256SUMS.txt -O old.sums 2> /dev/null || : > old.sums
+            awk 'NR == FNR { fresh[$2] = 1; print; next } !($2 in fresh)' new.sums old.sums | sort -k2 > out/SHA256SUMS.txt
+            gh release upload "$TAG" --repo "$REPO" --clobber out/*
+          else
+            sort -k2 new.sums > out/SHA256SUMS.txt
+            gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" --latest=false \
+              --title "Archived workflow artifacts (evaluations and g2pW training checkpoint)" \
+              --notes "Notes follow." out/*
+          fi
+          cat out/SHA256SUMS.txt
 
       - name: Write release notes
         if: steps.list.outputs.any == 'true'
         run: |
           set -euo pipefail
+          # The index lists every zip in the release, not only the ones this run added.
+          gh release view "$TAG" --repo "$REPO" --json assets \
+            --jq '.assets[] | select(.name | endswith(".zip")) | [.name, .size] | @tsv' | sort > assets.tsv
           {
             cat "$NOTES"
             echo
@@ -78,27 +98,17 @@ jobs:
             echo
             echo "| File | Workflow | Run | Commit | Branch | Created | Size |"
             echo "|---|---|---|---|---|---|---|"
-            while IFS=$'\t' read -r id name run size created; do
-              info=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.name, .head_sha[0:7], .head_branch] | @tsv')
-              IFS=$'\t' read -r wf sha branch <<< "$info"
-              mb=$(awk -v b="$(stat -c %s "out/$name-run$run.zip")" 'BEGIN { printf "%.1f MB", b / 1e6 }')
-              echo "| \`$name-run$run.zip\` | $wf | [$run](https://github.com/$REPO/actions/runs/$run) | \`$sha\` | \`$branch\` | ${created%%T*} | $mb |"
-            done < artifacts.tsv
+            while IFS=$'\t' read -r file size; do
+              run=${file##*-run}; run=${run%.zip}
+              info=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.name, .head_sha[0:7], .head_branch, .created_at[0:10]] | @tsv' 2> /dev/null \
+                || printf '(run deleted)\t?\t?\t?')
+              IFS=$'\t' read -r wf sha branch created <<< "$info"
+              mb=$(awk -v b="$size" 'BEGIN { printf "%.1f MB", b / 1e6 }')
+              echo "| \`$file\` | $wf | [$run](https://github.com/$REPO/actions/runs/$run) | \`$sha\` | \`$branch\` | $created | $mb |"
+            done < assets.tsv
           } > notes.md
           cat notes.md
-
-      - name: Publish release
-        if: steps.list.outputs.any == 'true'
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
-            gh release upload "$TAG" --repo "$REPO" --clobber out/*
-          else
-            gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" --latest=false \
-              --title "Archived workflow artifacts (evaluations and g2pW training checkpoint)" \
-              --notes-file notes.md out/*
-          fi
+          gh release edit "$TAG" --repo "$REPO" --notes-file notes.md
 
       - name: Check the uploads
         if: steps.list.outputs.any == 'true'

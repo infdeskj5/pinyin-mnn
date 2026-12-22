@@ -35,3 +35,10 @@ Both artifacts below come from run 50204147459, workflow "Word splitting (LTP vs
   - Bergamot (slimt), quickmt (int8 ONNX) and VoxNexus-MT-0.6B (Q4_0 GGUF) translated the same WMT20 and WMT22 zh-en sentences, scored with COMET, BLEU and chrF.
   - Each zip has `report.md` and the systems' translations as `.txt` files.
   - In the first two runs Bergamot failed to build, so they score only quickmt and VoxNexus. The fixes were for CMake 4 and then GCC 13. The last run, 48445584665, is the only one that includes Bergamot.
+
+## slimt fork vs updated PlayTranslate branch (branch `retrain-g2pw`)
+
+- **`slimt-branches-run50974072776.zip`**. Workflow "Compare slimt branches (fork vs upstream) on zh-en Bergamot", `eval-slimt-branches.yml`. popup-ocr's Bergamot zh-en model ran on the WMT20, WMT21 and WMT22 zh-en test sets (5,823 sentences) with two slimt builds. One was infdeskj5/slimt `f634460`, now kept as branch `playtranslate-android-old`. The other was dominostars/slimt `a0a486c`, whose decoder adds each step's own target position.
+  - `report.md` gives COMET, BLEU and chrF per set, a sentence-by-sentence comparison, a breakdown by source length, and examples. The updated branch scored COMET 78.64 against 75.01 and BLEU 29.50 against 25.21, and repeated phrases in 538 outputs against 1,754. This result is why popup-ocr moved to `a0a486c`.
+  - `segments.json` holds every sentence with both translations and both COMET scores.
+  - `src_*`, `ref_*` and `hyp_*` are the source, reference and translation text files, and `time_*` the translation times.
