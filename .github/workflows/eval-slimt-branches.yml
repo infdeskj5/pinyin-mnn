@@ -1,0 +1,72 @@
+name: Compare slimt branches (fork vs upstream) on zh-en Bergamot
+
+# Builds slimt from infdeskj5/slimt (the fork popup-ocr uses) and from dominostars/slimt (the updated
+# PlayTranslate branch), translates the WMT20-22 zh-en test sets with the same Bergamot model, and scores both.
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/eval-slimt-branches.yml
+      - scripts/python/eval_slimt_branches.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      D: build/slimt-branches
+      FORK_SHA: f634460c66ce64e25e40dcf103fdb4a8da1730ec
+      UPSTREAM_SHA: a0a486cf573c862c2f74eb32f068fec561ba0a08
+      CXXFLAGS: "-include cstdint"
+      CMAKE_ARGS: "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBLA_VENDOR=OpenBLAS -DWITH_GEMMOLOGY=ON -DUSE_AVX2=ON -DUSE_SSSE3=ON -DUSE_SSE2=ON"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libopenblas-dev libpcre2-dev pybind11-dev
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install sacrebleu unbabel-comet pyyaml appdirs
+      - name: Test sets
+        run: python scripts/python/eval_slimt_branches.py prepare --dir "$D"
+      - name: Fork (infdeskj5/slimt)
+        run: |
+          set -euo pipefail
+          git clone --recurse-submodules -b playtranslate-android https://github.com/infdeskj5/slimt fork-src
+          git -C fork-src checkout "$FORK_SHA" && git -C fork-src submodule update --init --recursive
+          python -m pip install -v ./fork-src
+          python scripts/python/eval_slimt_branches.py translate --dir "$D" --name fork
+          python -m pip uninstall -y slimt
+      - name: Upstream (dominostars/slimt)
+        run: |
+          set -euo pipefail
+          git clone --recurse-submodules -b playtranslate-android https://github.com/dominostars/slimt upstream-src
+          git -C upstream-src checkout "$UPSTREAM_SHA" && git -C upstream-src submodule update --init --recursive
+          python -m pip install -v ./upstream-src
+          python scripts/python/eval_slimt_branches.py translate --dir "$D" --name upstream
+      - name: Score
+        run: |
+          python scripts/python/eval_slimt_branches.py score --dir "$D" --a fork --b upstream
+          cat "$D/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slimt-branches
+          retention-days: 7
+          path: |
+            build/slimt-branches/*.txt
+            build/slimt-branches/report.md
+            build/slimt-branches/segments.json
