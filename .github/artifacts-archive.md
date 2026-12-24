@@ -19,6 +19,13 @@ These are test results and a training checkpoint, not models for apps. The model
   - `everyday.md` is the report: pinyin-pro, g2pW v3 and their combinations on the AISHELL-3 test transcripts, about 20,000 everyday sentences.
   - `everyday.json` has each scored character with its context, the reference reading and every system's reading. It is the base of the hand-checked benchmark.
 
+## g2pW v3 against own-g2p-v5 on the same gold (branch `retrain-g2pw`)
+
+- **`g2pw-own-gold-test_everyday-run51527448541.zip`**, **`g2pw-own-gold-test_cpp-run51527448541.zip`** and **`g2pw-own-gold-test_cvte-run51527448541.zip`**. Workflow "Score g2pW v3 on own-g2p's gold", `eval-own-gold.yml`. g2pW v3 (MNN fp16, one call per polyphone, as in the app) ran on the test files of infdeskj5/own-g2p-model at `e2aa392`: AISHELL-3 test, CPP test and CVTE-Poly held out, with own-g2p's hand corrections. The same run scored own-g2p-v5 on the same files; its scores are only in the run's job summary.
+  - `<test>.md` is the report. It splits the labels into CPP polyphones (g2pW's model), fixed reading (characters CPP lists with one reading) and no answer, and lists the most frequent errors.
+  - `<test>.json` has every label as `[text, index, char, gold, g2pW reading]`.
+  - CPP polyphones, exact, g2pW v3 against own-g2p-v5 fp32 / int8: everyday 97.56% against 99.18% / 99.15%, CPP test 98.29% against 98.72% / 98.55%, CVTE 90.59% against 99.09% / 99.06%. own-g2p was trained on AISHELL-3 and CVTE-Poly, g2pW only on CPP.
+
 ## Word splitting and small models (branch `retrain-g2pw`)
 
 Both artifacts below come from run 50204147459, workflow "Word splitting (LTP vs pinyin-pro) and g2pM/g2pS on everyday sentences", `eval-segmentation.yml`.
