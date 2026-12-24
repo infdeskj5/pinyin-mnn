@@ -1,0 +1,93 @@
+name: Score g2pW v3 on own-g2p's gold
+
+# The retrained g2pW (release g2pw-model-v3) on the test files of own-g2p-model at a pinned commit,
+# and own-g2p-v5 on the same files, so both are compared on the same corrected gold.
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/eval-own-gold.yml
+      - scripts/python/eval_own_gold.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OWN_COMMIT: e2aa392387b32440530188d6eac0973acfcb8450
+
+jobs:
+  g2pw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [test_everyday, test_cpp, test_cvte]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: infdeskj5/own-g2p-model
+          ref: ${{ env.OWN_COMMIT }}
+          path: own-g2p
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+          python -m pip install -r scripts/python/requirements_g2pw_train.txt
+      - name: Build own-g2p's test files
+        working-directory: own-g2p
+        run: python -m g2p.prepare && head -12 build/data/stats.md
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Quick run on a few sentences
+        run: python scripts/python/eval_own_gold.py --own own-g2p --test ${{ matrix.test }} --limit 30 --dir build/quick
+      - name: Score
+        run: |
+          python scripts/python/eval_own_gold.py --own own-g2p --test ${{ matrix.test }}
+          cat build/own-gold/${{ matrix.test }}.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g2pw-own-gold-${{ matrix.test }}
+          path: build/own-gold/${{ matrix.test }}.*
+
+  own-g2p-v5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: infdeskj5/own-g2p-model
+          ref: ${{ env.OWN_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install onnxruntime==1.22.0 numpy==2.2.6
+      - name: Build the test files
+        run: python -m g2p.prepare && head -12 build/data/stats.md
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Score
+        run: |
+          set -euo pipefail
+          gh release download own-g2p-v5 -R infdeskj5/own-g2p-model -p 'own-g2p-*.zip' -D build/zips
+          mkdir -p build/pack
+          for z in build/zips/*.zip; do unzip -o -q "$z" -d build/pack; done
+          for m in model.onnx model.int8.onnx; do
+            python -m g2p.evaluate build/pack --model "$m" --out "build/eval-$m.md"
+            { echo "# own-g2p-v5: $m"; echo; cat "build/eval-$m.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          done
