@@ -26,6 +26,13 @@ These are test results and a training checkpoint, not models for apps. The model
   - `<test>.json` has every label as `[text, index, char, gold, g2pW reading]`.
   - CPP polyphones, exact, g2pW v3 against own-g2p-v5 fp32 / int8: everyday 97.56% against 99.18% / 99.15%, CPP test 98.29% against 98.72% / 98.55%, CVTE 90.59% against 99.09% / 99.06%. own-g2p was trained on AISHELL-3 and CVTE-Poly, g2pW only on CPP.
 
+## own-g2p-v5 with context rules and with pinyin-pro (branch `retrain-g2pw`)
+
+- **`rules-eval-run51693866502.zip`**. Workflow "own-g2p-v5 with rules and with pinyin-pro", `eval-rules.yml`, on the test files of infdeskj5/own-g2p-model at `e2aa392`. The everyday test is split in two by a hash of the text: the 46 new rules in `scripts/python/pinyin_rules.py` were written from dev and half A only, half B is unseen.
+  - `report.md` scores v5 alone, v5 with popup-ocr's rules and the new ones, pinyin-pro (built-in and "modern" dictionary), popup-ocr's way of combining a model with pinyin-pro (with g2pW v3 and with v5), and v5 falling back to pinyin-pro when unsure. It also gives each rule's fired / fixed / broke counts per set and where v5 and pinyin-pro disagree.
+  - `errors_author.tsv` lists v5's errors on dev and half A, `rule_errors_author.tsv` the rules' wrong answers there, `scores.json` every score.
+  - Everyday errors per 1,000 characters on half B: v5 1.30, with all rules 1.26, popup-ocr's combination with v5 7.56 (with g2pW v3, as the app did: 8.01). The rules fixed most of half A's errors but almost none on unseen text, and cost 0.07 points on CVTE. The run before it (51692364980, the same without the new rules) was deleted: every system in it is in this one.
+
 ## Word splitting and small models (branch `retrain-g2pw`)
 
 Both artifacts below come from run 50204147459, workflow "Word splitting (LTP vs pinyin-pro) and g2pM/g2pS on everyday sentences", `eval-segmentation.yml`.
