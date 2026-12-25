@@ -1,0 +1,74 @@
+name: own-g2p-v5 with rules and with pinyin-pro
+
+# scripts/python/eval_rules.py on own-g2p-model's test files at a pinned commit: v5 alone, with
+# context rules (pinyin_rules.py), pinyin-pro, and popup-ocr's way of combining a model with pinyin-pro.
+on:
+  push:
+    branches: [retrain-g2pw]
+    paths:
+      - .github/workflows/eval-rules.yml
+      - scripts/python/eval_rules.py
+      - scripts/python/pinyin_rules.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OWN_COMMIT: e2aa392387b32440530188d6eac0973acfcb8450
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: infdeskj5/own-g2p-model
+          ref: ${{ env.OWN_COMMIT }}
+          path: own-g2p
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          python -m pip install onnxruntime==1.22.0 numpy==2.2.6
+          npm install --prefix build/node --ignore-scripts --no-audit pinyin-pro@3.29.5 @pinyin-pro/data@1.3.1
+          echo 我们还得再等一会儿 | node scripts/node/pinyin_pro_batch.js build/node modern
+      - name: Build own-g2p's test files
+        working-directory: own-g2p
+        run: python -m g2p.prepare && head -12 build/data/stats.md
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Get own-g2p-v5 and g2pW v3's readings
+        run: |
+          set -euo pipefail
+          gh release download own-g2p-v5 -R infdeskj5/own-g2p-model -p 'own-g2p-*.zip' -D build/zips
+          mkdir -p build/pack build/g2pw
+          for z in build/zips/*.zip; do unzip -o -q "$z" -d build/pack; done
+          gh release download workflow-artifacts-2026-12 -p 'g2pw-own-gold-*-run51527448541.zip' -D build/g2pw-zips
+          for z in build/g2pw-zips/*.zip; do unzip -o -q "$z" -d build/g2pw; done
+          ls -la build/pack build/g2pw
+      - name: Quick run on a few sentences
+        run: python scripts/python/eval_rules.py --own own-g2p --pack build/pack --g2pw build/g2pw --out build/quick --limit 300 > /dev/null
+      - name: Evaluate
+        run: |
+          python scripts/python/eval_rules.py --own own-g2p --pack build/pack --g2pw build/g2pw --out build/rules
+          cat build/rules/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rules-eval
+          path: build/rules/
